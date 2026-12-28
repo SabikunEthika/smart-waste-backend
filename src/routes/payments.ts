@@ -1,15 +1,35 @@
 import { Router } from "express";
+import express from "express";
+import Stripe from "stripe";
 import { requireAuth, requireRoles } from "../middleware/auth.js";
 import { CollectionRequest, Payment } from "../models/index.js";
 
 const router = Router();
+const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+
+router.post("/webhook", express.raw({ type: "application/json" }), async (request, response) => {
+  if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) return response.status(503).json({ message: "Stripe webhook is not configured" });
+  try {
+    const event = stripe.webhooks.constructEvent(request.body, request.header("stripe-signature") ?? "", process.env.STRIPE_WEBHOOK_SECRET);
+    if (event.type === "checkout.session.completed") {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const payment = await Payment.findOneAndUpdate({ gatewaySessionId: session.id, status: { $ne: "PAID" } }, { status: "PAID", transactionId: String(session.payment_intent ?? session.id), paidAt: new Date() }, { new: true });
+      if (payment) await CollectionRequest.findByIdAndUpdate(payment.requestId, { paymentStatus: "PAID", status: "PAID" });
+    }
+    return response.json({ received: true });
+  } catch (error) { return response.status(400).json({ message: error instanceof Error ? error.message : "Invalid webhook" }); }
+});
+
 router.use(requireAuth);
 router.get("/", requireRoles("CUSTOMER"), async (request, response) => response.json(await Payment.find({ customerId: request.user!.id }).sort({ createdAt: -1 })));
 router.post("/:requestId/checkout", requireRoles("CUSTOMER"), async (request, response) => {
   const item = await CollectionRequest.findOne({ _id: request.params.requestId, customerId: request.user!.id, status: "AWAITING_PAYMENT" });
   if (!item) return response.status(404).json({ message: "Payment is not available for this request" });
   if (item.paymentStatus === "PAID") return response.status(409).json({ message: "This request is already paid" });
-  await Payment.create({ requestId: item.id, customerId: request.user!.id, amount: item.finalFee, method: "STRIPE", status: "PENDING" });
-  return response.status(501).json({ message: "Stripe checkout will be enabled when STRIPE_SECRET_KEY is configured" });
+  const payment = await Payment.create({ requestId: item.id, customerId: request.user!.id, amount: item.finalFee, method: "STRIPE", status: "PENDING" });
+  if (!stripe) return response.json({ mode: "development", paymentId: payment.id, message: "Stripe is not configured. Add STRIPE_SECRET_KEY to enable checkout." });
+  const session = await stripe.checkout.sessions.create({ mode: "payment", line_items: [{ price_data: { currency: "bdt", product_data: { name: `GreenLoop collection ${item.requestNumber}` }, unit_amount: Math.round((item.finalFee ?? 0) * 100) }, quantity: 1 }], metadata: { paymentId: payment.id, requestId: item.id }, success_url: `${process.env.FRONTEND_URL}/dashboard/payments?payment=success`, cancel_url: `${process.env.FRONTEND_URL}/dashboard/payments?payment=cancelled` });
+  payment.gatewaySessionId = session.id; await payment.save();
+  return response.json({ checkoutUrl: session.url, sessionId: session.id });
 });
 export default router;
