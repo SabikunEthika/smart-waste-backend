@@ -1,6 +1,7 @@
 import { Router } from "express";
 import express from "express";
 import Stripe from "stripe";
+import mongoose from "mongoose";
 import { requireAuth, requireRoles } from "../middleware/auth.js";
 import { CollectionRequest, Payment } from "../models/index.js";
 
@@ -23,6 +24,7 @@ router.post("/webhook", express.raw({ type: "application/json" }), async (reques
 router.use(requireAuth);
 router.get("/", requireRoles("CUSTOMER"), async (request, response) => response.json(await Payment.find({ customerId: request.user!.id }).sort({ createdAt: -1 })));
 router.post("/:requestId/checkout", requireRoles("CUSTOMER"), async (request, response) => {
+  if (!mongoose.isValidObjectId(request.params.requestId)) return response.status(400).json({ message: "Invalid collection request ID" });
   const item = await CollectionRequest.findOne({ _id: request.params.requestId, customerId: request.user!.id, status: "AWAITING_PAYMENT" });
   if (!item) return response.status(404).json({ message: "Payment is not available for this request" });
   if (item.paymentStatus === "PAID") return response.status(409).json({ message: "This request is already paid" });
