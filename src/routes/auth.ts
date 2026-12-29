@@ -1,5 +1,6 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
+import { OAuth2Client } from "google-auth-library";
 import { z } from "zod";
 import { User } from "../models/index.js";
 import { signUserToken } from "../middleware/auth.js";
@@ -8,6 +9,43 @@ import { validate } from "../middleware/validate.js";
 const router = Router();
 const registration = z.object({ body: z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8), phone: z.string().min(5) }), params: z.object({}), query: z.object({}) });
 const login = z.object({ body: z.object({ email: z.string().email(), password: z.string().min(1) }), params: z.object({}), query: z.object({}) });
+const googleClient = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_CALLBACK_URL
+  ? new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_CALLBACK_URL)
+  : null;
+
+function frontendCallbackUrl(token: string, user: object) {
+  const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:3000";
+  return `${frontendUrl}/auth/google/callback#token=${encodeURIComponent(token)}&user=${encodeURIComponent(JSON.stringify(user))}`;
+}
+
+router.get("/google", (_request, response) => {
+  if (!googleClient) return response.status(503).json({ message: "Google sign-in is not configured" });
+  return response.redirect(googleClient.generateAuthUrl({ access_type: "offline", scope: ["openid", "email", "profile"], prompt: "select_account" }));
+});
+
+router.get("/google/callback", async (request, response) => {
+  if (!googleClient) return response.status(503).send("Google sign-in is not configured");
+  const code = typeof request.query.code === "string" ? request.query.code : "";
+  if (!code) return response.status(400).send("Google authorization code is missing");
+  try {
+    const { tokens } = await googleClient.getToken(code);
+    if (!tokens.id_token) return response.status(401).send("Google did not return an identity token");
+    const ticket = await googleClient.verifyIdToken({ idToken: tokens.id_token, audience: process.env.GOOGLE_CLIENT_ID });
+    const payload = ticket.getPayload();
+    if (!payload?.email || payload.email_verified !== true) return response.status(401).send("Google email is not verified");
+
+    let user = await User.findOne({ email: payload.email });
+    if (!user) {
+      user = await User.create({ name: payload.name ?? payload.email.split("@")[0], email: payload.email, avatarUrl: payload.picture, role: "CUSTOMER", isActive: true });
+    }
+    if (!user.isActive) return response.status(403).send("This account is inactive");
+    const safeUser = { id: user.id, name: user.name, email: user.email, role: user.role };
+    return response.redirect(frontendCallbackUrl(signUserToken(safeUser), safeUser));
+  } catch (error) {
+    console.error("Google sign-in failed", error);
+    return response.status(401).send("Unable to sign in with Google");
+  }
+});
 
 router.post("/register", validate(registration), async (request, response) => {
   const { name, email, password, phone } = request.body;
