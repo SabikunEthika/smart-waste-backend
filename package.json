@@ -14,10 +14,11 @@
     "cors": "latest",
     "dotenv": "latest",
     "express": "latest",
+    "google-auth-library": "^11.4.1",
     "jsonwebtoken": "latest",
+    "mongoose": "latest",
     "multer": "latest",
-    "mongoose": "latest"
-    ,"stripe": "latest",
+    "stripe": "latest",
     "zod": "latest"
   },
   "devDependencies": {
