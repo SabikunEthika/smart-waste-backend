@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { OAuth2Client } from "google-auth-library";
 import { z } from "zod";
 import { User } from "../models/index.js";
-import { signUserToken } from "../middleware/auth.js";
+import { requireAuth, signUserToken } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import type { Role } from "../types.js";
 
@@ -63,6 +63,12 @@ router.post("/login", validate(login), async (request, response) => {
   if (!user.isActive) return response.status(403).json({ message: "This account is inactive" });
   const safeUser = { id: user.id, name: user.name, email: user.email, role: normalizeRole(user.role) };
   return response.json({ user: safeUser, token: signUserToken(safeUser) });
+});
+
+router.get("/me", requireAuth, async (request, response) => response.json(await User.findById(request.user!.id).select("-passwordHash")));
+router.patch("/me", requireAuth, async (request, response) => {
+  const input = z.object({ name: z.string().min(2), phone: z.string().min(5), avatarUrl: z.string().url().optional() }).parse(request.body);
+  return response.json(await User.findByIdAndUpdate(request.user!.id, input, { new: true }).select("-passwordHash"));
 });
 
 export default router;

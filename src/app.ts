@@ -9,6 +9,7 @@ import aiRoutes from "./routes/ai.js";
 import paymentRoutes from "./routes/payments.js";
 import uploadRoutes from "./routes/uploads.js";
 import notificationRoutes from "./routes/notifications.js";
+import areaRoutes from "./routes/areas.js";
 
 const app = express();
 
@@ -24,6 +25,7 @@ app.use("/api/ai", aiRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/areas", areaRoutes);
 
 app.get("/api/health", (_request, response) => {
   response.json({ service: "smart-waste-backend", status: "ok" });
