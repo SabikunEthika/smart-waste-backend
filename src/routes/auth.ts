@@ -1,4 +1,5 @@
 import { Router } from "express";
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { OAuth2Client } from "google-auth-library";
 import { z } from "zod";
@@ -10,6 +11,8 @@ import type { Role } from "../types.js";
 const router = Router();
 const registration = z.object({ body: z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8), phone: z.string().min(5) }), params: z.object({}), query: z.object({}) });
 const login = z.object({ body: z.object({ email: z.string().email(), password: z.string().min(1) }), params: z.object({}), query: z.object({}) });
+const forgotPassword = z.object({ body: z.object({ email: z.string().email() }), params: z.object({}), query: z.object({}) });
+const resetPassword = z.object({ body: z.object({ token: z.string().min(20), password: z.string().min(8) }), params: z.object({}), query: z.object({}) });
 const googleClient = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_CALLBACK_URL
   ? new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_CALLBACK_URL)
   : null;
@@ -69,6 +72,29 @@ router.get("/me", requireAuth, async (request, response) => response.json(await 
 router.patch("/me", requireAuth, async (request, response) => {
   const input = z.object({ name: z.string().min(2), phone: z.string().min(5), avatarUrl: z.string().url().optional() }).parse(request.body);
   return response.json(await User.findByIdAndUpdate(request.user!.id, input, { new: true }).select("-passwordHash"));
+});
+
+router.post("/forgot-password", validate(forgotPassword), async (request, response) => {
+  const generic = { message: "If an account exists for that email, password reset instructions have been prepared." };
+  const user = await User.findOne({ email: request.body.email.toLowerCase() });
+  if (!user) return response.json(generic);
+  const token = crypto.randomBytes(32).toString("hex");
+  user.passwordResetTokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  user.passwordResetExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+  await user.save();
+  if (process.env.RESET_PASSWORD_DEV_MODE === "true") return response.json({ ...generic, resetToken: token, resetUrl: `${process.env.FRONTEND_URL ?? "http://localhost:3000"}/reset-password?token=${token}` });
+  return response.json(generic);
+});
+
+router.post("/reset-password", validate(resetPassword), async (request, response) => {
+  const tokenHash = crypto.createHash("sha256").update(request.body.token).digest("hex");
+  const user = await User.findOne({ passwordResetTokenHash: tokenHash, passwordResetExpiresAt: { $gt: new Date() } });
+  if (!user) return response.status(400).json({ message: "This password reset link is invalid or expired." });
+  user.passwordHash = await bcrypt.hash(request.body.password, 12);
+  user.passwordResetTokenHash = undefined;
+  user.passwordResetExpiresAt = undefined;
+  await user.save();
+  return response.json({ message: "Password reset successful. You can now sign in." });
 });
 
 export default router;
