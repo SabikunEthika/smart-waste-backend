@@ -6,6 +6,7 @@ import { requireAuth, requireRoles } from "../middleware/auth.js";
 
 const router = Router();
 const operatorSchema = z.object({ name: z.string().min(2), email: z.string().email(), phone: z.string().min(5), password: z.string().min(8) });
+const operatorRoleFilter = { role: { $regex: /^OPERATOR$/i } };
 const areaSchema = z.object({ name: z.string().min(2), city: z.string().min(2), description: z.string().optional(), isActive: z.boolean().optional() });
 const defaultAreas = [
   { name: "Dhanmondi", city: "Dhaka", description: "Residential pickup coverage around Dhanmondi.", isActive: true },
@@ -29,7 +30,7 @@ router.use(requireAuth, requireRoles("ADMIN"));
 
 router.get("/overview", async (_request, response) => {
   const [customers, operators, requests, pending, scheduled, completed] = await Promise.all([
-    User.countDocuments({ role: "CUSTOMER" }), User.countDocuments({ role: "OPERATOR" }), CollectionRequest.countDocuments(),
+    User.countDocuments({ role: "CUSTOMER" }), User.countDocuments(operatorRoleFilter), CollectionRequest.countDocuments(),
     CollectionRequest.countDocuments({ status: { $in: ["REQUESTED", "APPROVED"] } }), CollectionRequest.countDocuments({ status: "SCHEDULED" }), CollectionRequest.countDocuments({ status: "COMPLETED" }),
   ]);
   const [totals, monthly] = await Promise.all([
@@ -39,15 +40,18 @@ router.get("/overview", async (_request, response) => {
   return response.json({ customers, operators, requests, pending, scheduled, completed, ...(totals[0] ?? { waste: 0, recycled: 0, revenue: 0 }), monthly });
 });
 
-router.get("/operators", async (_request, response) => response.json(await User.find({ role: "OPERATOR" }).select("-passwordHash").sort({ createdAt: -1 })));
+router.get("/operators", async (_request, response) => {
+  await User.updateMany(operatorRoleFilter, { $set: { role: "OPERATOR" } });
+  return response.json(await User.find({ role: "OPERATOR" }).select("-passwordHash").sort({ createdAt: -1 }));
+});
 router.post("/operators", async (request, response) => {
   const input = operatorSchema.parse(request.body);
   if (await User.exists({ email: input.email.toLowerCase() })) return response.status(409).json({ message: "Email is already registered" });
   const user = await User.create({ ...input, email: input.email.toLowerCase(), passwordHash: await bcrypt.hash(input.password, 12), role: "OPERATOR", isActive: true });
   return response.status(201).json(await User.findById(user.id).select("-passwordHash"));
 });
-router.patch("/operators/:id", async (request, response) => response.json(await User.findOneAndUpdate({ _id: request.params.id, role: "OPERATOR" }, { $set: request.body }, { new: true }).select("-passwordHash")));
-router.delete("/operators/:id", async (request, response) => response.json(await User.findOneAndUpdate({ _id: request.params.id, role: "OPERATOR" }, { isActive: false }, { new: true }).select("-passwordHash")));
+router.patch("/operators/:id", async (request, response) => response.json(await User.findOneAndUpdate({ _id: request.params.id, ...operatorRoleFilter }, { $set: request.body }, { new: true }).select("-passwordHash")));
+router.delete("/operators/:id", async (request, response) => response.json(await User.findOneAndUpdate({ _id: request.params.id, ...operatorRoleFilter }, { isActive: false }, { new: true }).select("-passwordHash")));
 
 router.get("/areas", async (_request, response) => response.json(await Area.find().sort({ name: 1 })));
 router.post("/areas", async (request, response) => response.status(201).json(await Area.create(areaSchema.parse(request.body))));

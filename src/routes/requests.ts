@@ -43,7 +43,7 @@ router.post("/:id/cancel", requireRoles("CUSTOMER", "ADMIN"), async (request, re
   item.status = "CANCELLED"; await item.save(); await notify(item.customerId, "Request cancelled", `${item.requestNumber} was cancelled.`); return response.json(projected(item));
 });
 router.patch("/:id/approve", requireRoles("ADMIN"), async (request, response) => {
-  const operator = await User.findOne({ _id: request.body.operatorId, role: "OPERATOR", isActive: true });
+  const operator = await User.findOne({ _id: request.body.operatorId, role: { $regex: /^OPERATOR$/i }, isActive: true });
   if (!operator) return response.status(400).json({ message: "Choose an active operator" });
   const item = await CollectionRequest.findByIdAndUpdate(request.params.id, { operatorId: operator.id, status: "APPROVED", rejectionReason: undefined }, { new: true });
   if (!item) return response.status(404).json({ message: "Request not found" });
