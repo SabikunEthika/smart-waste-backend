@@ -39,6 +39,13 @@ app.get("/api/workflow/statuses", (_request, response) => {
   });
 });
 
+app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+  if (response.headersSent) return next(error);
+  if (error instanceof SyntaxError) return response.status(400).json({ message: "Request body must be valid JSON" });
+  console.error("Unhandled API error", error);
+  return response.status(500).json({ message: "Internal server error" });
+});
+
 app.use((_request, response) => response.status(404).json({ message: "API route not found" }));
 
 export default app;
