@@ -5,6 +5,7 @@ import { z } from "zod";
 import { User } from "../models/index.js";
 import { signUserToken } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
+import type { Role } from "../types.js";
 
 const router = Router();
 const registration = z.object({ body: z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8), phone: z.string().min(5) }), params: z.object({}), query: z.object({}) });
@@ -12,6 +13,7 @@ const login = z.object({ body: z.object({ email: z.string().email(), password: z
 const googleClient = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_CALLBACK_URL
   ? new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_CALLBACK_URL)
   : null;
+const normalizeRole = (role: unknown): Role => { const normalized = String(role ?? "CUSTOMER").toUpperCase(); return normalized === "ADMIN" || normalized === "OPERATOR" ? normalized : "CUSTOMER"; };
 
 function frontendCallbackUrl(token: string, user: object) {
   const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:3000";
@@ -39,7 +41,7 @@ router.get("/google/callback", async (request, response) => {
       user = await User.create({ name: payload.name ?? payload.email.split("@")[0], email: payload.email, avatarUrl: payload.picture, role: "CUSTOMER", isActive: true });
     }
     if (!user.isActive) return response.status(403).send("This account is inactive");
-    const safeUser = { id: user.id, name: user.name, email: user.email, role: user.role };
+    const safeUser = { id: user.id, name: user.name, email: user.email, role: normalizeRole(user.role) };
     return response.redirect(frontendCallbackUrl(signUserToken(safeUser), safeUser));
   } catch (error) {
     console.error("Google sign-in failed", error);
@@ -51,7 +53,7 @@ router.post("/register", validate(registration), async (request, response) => {
   const { name, email, password, phone } = request.body;
   if (await User.exists({ email })) return response.status(409).json({ message: "Email is already registered" });
   const user = await User.create({ name, email, phone, passwordHash: await bcrypt.hash(password, 12), role: "CUSTOMER" });
-  const safeUser = { id: user.id, name: user.name, email: user.email, role: user.role };
+  const safeUser = { id: user.id, name: user.name, email: user.email, role: normalizeRole(user.role) };
   return response.status(201).json({ user: safeUser, token: signUserToken(safeUser) });
 });
 
@@ -59,7 +61,7 @@ router.post("/login", validate(login), async (request, response) => {
   const user = await User.findOne({ email: request.body.email });
   if (!user?.passwordHash || !(await bcrypt.compare(request.body.password, user.passwordHash))) return response.status(401).json({ message: "Email or password is incorrect" });
   if (!user.isActive) return response.status(403).json({ message: "This account is inactive" });
-  const safeUser = { id: user.id, name: user.name, email: user.email, role: user.role };
+  const safeUser = { id: user.id, name: user.name, email: user.email, role: normalizeRole(user.role) };
   return response.json({ user: safeUser, token: signUserToken(safeUser) });
 });
 

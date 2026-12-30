@@ -9,6 +9,7 @@ declare global {
 }
 
 const secret = () => process.env.BETTER_AUTH_SECRET ?? "development-only-secret";
+const normalizeRole = (role: unknown): Role => { const normalized = String(role ?? "CUSTOMER").toUpperCase(); return normalized === "ADMIN" || normalized === "OPERATOR" ? normalized : "CUSTOMER"; };
 
 export function signUserToken(user: AuthUser) {
   return jwt.sign(user, secret(), { expiresIn: "7d" });
@@ -18,7 +19,8 @@ export function requireAuth(request: Request, response: Response, next: NextFunc
   const header = request.header("authorization");
   if (!header?.startsWith("Bearer ")) return response.status(401).json({ message: "Authentication required" });
   try {
-    request.user = jwt.verify(header.slice(7), secret()) as AuthUser;
+    const user = jwt.verify(header.slice(7), secret()) as AuthUser;
+    request.user = { ...user, role: normalizeRole(user.role) };
     return next();
   } catch {
     return response.status(401).json({ message: "Invalid or expired authentication token" });
