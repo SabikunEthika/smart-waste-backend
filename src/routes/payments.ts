@@ -56,7 +56,7 @@ router.use(requireAuth);
 router.get("/", requireRoles("CUSTOMER"), async (request, response) => response.json(await Payment.find({ customerId: request.user!.id }).populate("requestId", "requestNumber").sort({ createdAt: -1 })));
 router.post("/verify/:sessionId", requireRoles("CUSTOMER"), async (request, response) => {
   if (!stripe) return response.status(503).json({ message: "Stripe is not configured on the backend" });
-  const session = await stripe.checkout.sessions.retrieve(request.params.sessionId);
+  const session = await stripe.checkout.sessions.retrieve(String(request.params.sessionId));
   if (session.payment_status !== "paid") return response.status(400).json({ message: "Stripe has not marked this checkout as paid yet" });
   const payment = await Payment.findOne({ gatewaySessionId: session.id, customerId: request.user!.id });
   if (!payment) return response.status(404).json({ message: "Payment record not found" });
