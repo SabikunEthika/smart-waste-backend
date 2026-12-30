@@ -26,7 +26,11 @@ router.get("/:id", async (request, response) => {
 router.post("/", requireRoles("CUSTOMER"), validate(createSchema), async (request, response) => {
   const [area, categories] = await Promise.all([Area.findOne({ _id: request.body.areaId, isActive: true }), Category.find({ _id: { $in: request.body.items.map((item: any) => item.categoryId) }, isActive: true })]);
   if (!area || categories.length !== request.body.items.length) return response.status(400).json({ message: "Choose active categories and an active collection area" });
-  const items = request.body.items.map((item: any) => { const category = categories.find((candidate) => candidate.id === item.categoryId)!; return { ...item, categoryName: category.name, pricePerKg: category.pricePerKg }; });
+  const items = request.body.items.map((item: any) => {
+    const category = categories.find((candidate) => String(candidate._id) === item.categoryId);
+    if (!category) throw new Error("Category lookup failed");
+    return { ...item, categoryName: category.name, pricePerKg: category.pricePerKg };
+  });
   const estimatedFee = items.reduce((total: number, item: any) => total + item.estimatedWeight * item.pricePerKg, 0);
   const item = await CollectionRequest.create({ ...request.body, items, customerId: request.user!.id, requestNumber: `GW-${new Date().getFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`, estimatedFee, status: "REQUESTED", paymentStatus: "UNPAID" });
   await notify(request.user!.id, "Request submitted", `Your request ${item.requestNumber} is waiting for admin review.`);
