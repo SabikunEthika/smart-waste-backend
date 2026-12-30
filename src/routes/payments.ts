@@ -49,12 +49,13 @@ router.use(requireAuth);
 router.get("/", requireRoles("CUSTOMER"), async (request, response) => response.json(await Payment.find({ customerId: request.user!.id }).populate("requestId", "requestNumber").sort({ createdAt: -1 })));
 router.post("/:requestId/checkout", requireRoles("CUSTOMER"), async (request, response) => {
   if (!mongoose.isValidObjectId(request.params.requestId)) return response.status(400).json({ message: "Invalid collection request ID" });
-  const item = await CollectionRequest.findOne({ _id: request.params.requestId, customerId: request.user!.id, status: "AWAITING_PAYMENT" });
+  const item = await CollectionRequest.findOne({ _id: request.params.requestId, customerId: request.user!.id, status: { $in: ["REQUESTED", "APPROVED", "SCHEDULED", "AWAITING_PAYMENT"] } });
   if (!item) return response.status(404).json({ message: "Payment is not available for this request" });
   if (item.paymentStatus === "PAID") return response.status(409).json({ message: "This request is already paid" });
-  const payment = await Payment.findOneAndUpdate({ requestId: item.id, customerId: request.user!.id, status: "PENDING" }, { amount: item.finalFee, method: "STRIPE" }, { new: true, upsert: true, setDefaultsOnInsert: true });
+  const amount = item.finalFee ?? item.estimatedFee;
+  const payment = await Payment.findOneAndUpdate({ requestId: item.id, customerId: request.user!.id, status: "PENDING" }, { amount, method: "STRIPE" }, { new: true, upsert: true, setDefaultsOnInsert: true });
   if (!stripe) return response.json({ mode: "development", paymentId: payment.id, message: "Stripe is not configured. Add STRIPE_SECRET_KEY to enable checkout." });
-  const session = await stripe.checkout.sessions.create({ mode: "payment", line_items: [{ price_data: { currency: "bdt", product_data: { name: `GreenLoop collection ${item.requestNumber}` }, unit_amount: Math.round((item.finalFee ?? 0) * 100) }, quantity: 1 }], metadata: { paymentId: payment.id, requestId: item.id }, success_url: `${process.env.FRONTEND_URL}/dashboard/payments?payment=success`, cancel_url: `${process.env.FRONTEND_URL}/dashboard/payments?payment=cancelled` });
+  const session = await stripe.checkout.sessions.create({ mode: "payment", line_items: [{ price_data: { currency: "bdt", product_data: { name: `GreenLoop collection ${item.requestNumber}` }, unit_amount: Math.round(amount * 100) }, quantity: 1 }], metadata: { paymentId: payment.id, requestId: item.id }, success_url: `${process.env.FRONTEND_URL}/dashboard/payments?payment=success`, cancel_url: `${process.env.FRONTEND_URL}/dashboard/payments?payment=cancelled` });
   payment.gatewaySessionId = session.id; await payment.save();
   return response.json({ checkoutUrl: session.url, sessionId: session.id });
 });
